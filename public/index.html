@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="th">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>Student Score Viewer</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        body {
+            font-family: system-ui, sans-serif;
+            margin: 0;
+        }
+
+        header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 16px;
+            border-bottom: 1px solid #e5e5e5;
+            position: sticky;
+            top: 0;
+            background: #fff;
+        }
+
+        .brand {
+            font-weight: 700;
+        }
+
+        .right {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .btn {
+            display: inline-block;
+            padding: 6px 12px;
+            border: 1px solid #ccc;
+            border-radius: 8px;
+            text-decoration: none;
+            color: #111;
+            background: #f7f7f7;
+            cursor: pointer;
+        }
+
+        .btn:hover {
+            background: #efefef;
+        }
+
+        main {
+            padding: 16px;
+        }
+
+        table {
+            border-collapse: collapse;
+            margin-top: 12px;
+        }
+
+        th,
+        td {
+            border: 1px solid #555;
+            padding: 6px 10px;
+            white-space: nowrap;
+        }
+
+        th {
+            background: #f4f4f4;
+        }
+
+        input {
+            padding: 6px 10px;
+        }
+
+        button {
+            padding: 6px 10px;
+            margin-left: 6px;
+        }
+
+        .muted {
+            color: #666;
+        }
+    </style>
+</head>
+
+<body>
+    <header>
+        <div class="brand">Student Score Viewer</div>
+        <div class="right">
+            <a id="loginBtn" class="btn" href="login.html">Login</a>
+        </div>
+    </header>
+
+    <main>
+        <h2>ค้นหาคะแนนนักศึกษา</h2>
+        <input type="text" id="studentId" placeholder="กรอก Student ID" />
+        <button id="btnSearch">ค้นหา</button>
+        <!-- <div class="muted">หมายเหตุ: แถวที่ 1 = หัวตาราง, แถวที่ 2 = คะแนนเต็ม, แถวถัดไป = ข้อมูลนักศึกษา</div> -->
+        <div id="result"></div>
+    </main>
+
+    <script>
+        // ปัดเลขแบบฉลาด: ถ้าเป็นจำนวนเต็ม แสดงเลขกลม; ถ้ามีเศษ แสดง 2 ตำแหน่ง
+        function fmtSmart(n) {
+            const x = Number(n);
+            if (!Number.isFinite(x)) return n ?? "";
+            return Math.abs(x - Math.round(x)) < 1e-9 ? String(Math.round(x)) : x.toFixed(2);
+        }
+        function normalizeId(v) {
+            return String(v ?? "").trim().replace(/\.0$/, "").replace(/\s+/g, "");
+        }
+        function sumOf(arr, idxs) {
+            return idxs.reduce((s, i) => s + (Number(arr?.[i]) || 0), 0);
+        }
+
+        async function loadExcel() {
+            const url = "/uploads/Book1.xlsx?bust=" + Date.now();
+            const res = await fetch(url, { cache: "no-store" });
+            if (!res.ok) throw new Error("โหลดไฟล์ไม่สำเร็จ (HTTP " + res.status + ")");
+            const buf = await res.arrayBuffer();
+            const wb = XLSX.read(buf, { type: "array" });
+            const sheet = wb.Sheets[wb.SheetNames[0]];
+            return XLSX.utils.sheet_to_json(sheet, { header: 1, blankrows: false });
+        }
+
+        async function searchStudent() {
+            const resultDiv = document.getElementById("result");
+            resultDiv.innerHTML = "";
+
+            let id = normalizeId(document.getElementById("studentId").value);
+            if (!id) { resultDiv.innerHTML = "<p>กรุณากรอก Student ID</p>"; return; }
+
+            let data;
+            try { data = await loadExcel(); }
+            catch (e) { resultDiv.innerHTML = "<p style='color:crimson'>ไม่สามารถโหลดไฟล์ Book1.xlsx ได้<br>" + e.message + "</p>"; return; }
+
+            if (!data || data.length < 3) { resultDiv.innerHTML = "<p>โครงสร้างไฟล์ไม่ถูกต้อง</p>"; return; }
+
+            const headers = data[0];        // หัวตาราง
+            const fullScores = data[1];     // คะแนนเต็ม
+            const rows = data.slice(2);     // ข้อมูลนักศึกษา
+
+            const row = rows.find(r => normalizeId(r?.[1]) === id);
+            if (!row) { resultDiv.innerHTML = "<p>ไม่พบนักศึกษานี้</p>"; return; }
+
+            const displayHeaders = ["#", "Student ID", "Name", "Assignment1", "Assignment2", "Quiz1", "Quiz2", "Total"];
+            const scoreCols = [3, 4, 5, 6]; // A1, A2, Q1, Q2
+
+            let html = "<table><tr>";
+            displayHeaders.forEach(h => html += `<th>${h || ""}</th>`);
+            html += "</tr><tr>";
+
+            for (let i = 0; i < displayHeaders.length; i++) {
+                if (scoreCols.includes(i)) {
+                    // โชว์ ได้/เต็ม
+                    const got = row[i] ?? "";
+                    const full = fullScores[i] ?? "-";
+                    html += `<td>${got} / ${full}</td>`;
+                } else if (i === 7) {
+                    // Total: โชว์ ได้/เต็ม เช่นเดียวกัน
+                    const got = row[i];
+                    let full = fullScores[7];
+                    if (full == null || full === "") {
+                        full = sumOf(fullScores, scoreCols); // ถ้าไม่มี total เต็ม ให้รวมจาก A1..Q2
+                    }
+                    html += `<td>${fmtSmart(got)} / ${fmtSmart(full)}</td>`;
+                } else {
+                    html += `<td>${row[i] ?? ""}</td>`;
+                }
+            }
+            html += "</tr></table>";
+            resultDiv.innerHTML = html;
+        }
+
+        document.getElementById('btnSearch').addEventListener('click', searchStudent);
+        document.getElementById('studentId').addEventListener('keydown', e => {
+            if (e.key === 'Enter') searchStudent();
+        });
+    </script>
+</body>
+
+</html>
